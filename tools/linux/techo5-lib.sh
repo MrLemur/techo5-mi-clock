@@ -1360,6 +1360,20 @@ t5_bt_wifi_addr() {
 	printf '%02x%s\n' $(( 0x${_t5_a%"$_t5_r"} ^ 2 )) "$_t5_r"
 }
 
+# t5_bt_raw <module>: the vendor Bluetooth driver alone, for a kernel with no Bluetooth core (the x04g's,
+# BT_RAW_MODULE in device.conf). It makes /dev/stpbt, which the daemon's raw HCI radio drives itself:
+# there is no hci0 and no BlueZ behind it, so nothing here bridges it. It needs the Wi-Fi's WMT daemons
+# running first, which they are by the time boot.sh gets here.
+t5_bt_raw() {
+	mod=$1
+	[ -e /dev/stpbt ] && return 0
+	[ -e "$mod" ] || { log "bt: driver not found at $mod"; return 1; }
+	insmod "$mod" 2>$(t5_tmp)/insmod-bt.err || { log "bt: insmod failed: $(cat $(t5_tmp)/insmod-bt.err)"; return 1; }
+	n=0; while [ $n -lt 10 ] && [ ! -e /dev/stpbt ]; do sleep 1; n=$((n+1)); done
+	[ -e /dev/stpbt ] || { log "bt: driver loaded but no /dev/stpbt"; return 1; }
+	log "bt: /dev/stpbt from $(basename "$mod")"
+}
+
 # hci0 from the vendor driver through btbridge and vhci (t5_bt_up).
 t5_bt_bridge() {
 	mod=$1; logdir=${2:-$(t5_tmp)}

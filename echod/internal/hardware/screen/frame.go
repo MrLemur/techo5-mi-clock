@@ -94,7 +94,8 @@ func (d *Device) paintFrame(dst []byte, next int, frame []byte, over image.Recta
 	}
 	d.markStale(next)
 	over = over.Intersect(d.canvas.Rect)
-	if over.Empty() && d.line == rowBytes && !(turnedOver && rotated) {
+	flip := halfTurn || (turnedOver && rotated)
+	if over.Empty() && d.line == rowBytes && !flip {
 		memx.Copy(dst[:rowBytes*d.panelH], frame)
 		return nil
 	}
@@ -102,31 +103,27 @@ func (d *Device) paintFrame(dst []byte, next int, frame []byte, over image.Recta
 		d.row = make([]byte, rowBytes)
 	}
 	row := d.row[:rowBytes]
-	// A panel turned over (turnedOver) takes each row at the far end, reversed.
-	flip := turnedOver && rotated
 	for py := 0; py < d.panelH; py++ {
 		src := frame[py*rowBytes : (py+1)*rowBytes]
-		to := py
+		destY := py
 		if flip {
-			to = d.panelH - 1 - py
+			destY = d.panelH - 1 - py
 		}
-		out := dst[to*d.line : to*d.line+rowBytes]
-		if !d.overRow(over, py) {
-			if flip {
-				reverseInto(out, src)
-			} else {
-				memx.Copy(out, src)
-			}
+		out := dst[destY*d.line : destY*d.line+rowBytes]
+		blend := d.overRow(over, py)
+		if !flip && !blend {
+			memx.Copy(out, src)
 			continue
 		}
 		// Blended in RAM and written whole: the framebuffer's own memory is slow to read back.
 		copy(row, src)
-		d.blendRow(row, py, over)
-		if flip {
-			reverseInto(out, row)
-		} else {
-			copy(out, row)
+		if blend {
+			d.blendRow(row, py, over)
 		}
+		if flip {
+			reversePixels(row)
+		}
+		copy(out, row)
 	}
 	return nil
 }

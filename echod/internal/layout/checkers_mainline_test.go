@@ -40,6 +40,8 @@ func TestCheckersMainline(t *testing.T) {
 	defer func(p string, a, c, k, w bool) {
 		idmeBootArea, athenaMainline, cronosMainline, checkersMainline, crownMainline = p, a, c, k, w
 	}(idmeBootArea, athenaMainline, cronosMainline, checkersMainline, crownMainline)
+	defer func(f func(string) (string, bool)) { boardIdme = f }(boardIdme)
+	boardIdme = nil
 	idmeBootArea = img
 	for _, tc := range []struct{ athena, cronos, checkers, crown bool }{
 		{}, {athena: true}, {cronos: true}, {checkers: true}, {crown: true},

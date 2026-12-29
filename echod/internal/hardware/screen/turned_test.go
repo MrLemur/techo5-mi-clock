@@ -17,6 +17,9 @@ func TestATurnedOverPanelIsTurnedWhole(t *testing.T) {
 		t.Skip("this build's panel is not rotated")
 	}
 	defer func(v bool) { turnedOver = v }(turnedOver)
+	wasHalfTurn := halfTurn
+	t.Cleanup(func() { halfTurn = wasHalfTurn })
+	halfTurn = false
 	const pw, ph = 4, 8 // the panel: portrait
 	mk := func() *Device {
 		d := &Device{panelW: pw, panelH: ph, line: pw * 4, pages: 1, shift: [4]uint{0, 8, 16, 24}}

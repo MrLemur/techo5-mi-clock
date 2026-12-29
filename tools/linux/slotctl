@@ -10,7 +10,8 @@
 #   slots/a, slots/b     the root filesystems (plain directories)
 #   slots/<x>.state      good | trial <tries left> | bad   (absent: never installed)
 #   vendor/              the unit's own LineageOS vendor tree (drivers, firmware), copied into
-#                        each slot installed without one (etc/techo5/boot.sh keeps it)
+#                        each slot installed without one (etc/techo5/boot.sh keeps it). The X04G's
+#                        own WMT daemons and Android runtime are preserved the same way.
 #   rescue               present: the next boot stays in the initramfs, then removed
 #
 # .techo5-store may name the board the store belongs to (board=athena): a store that does refuses
@@ -390,6 +391,56 @@ install_check_618() {
 		die "$1 carries no etc/techo5/kernel-release; nothing installed"
 }
 
+# Reject unit-specific payload in the incoming release before any slot is changed. The property
+# shim is the one Wi-Fi file a release may carry; the running unit's payload is preserved below.
+reject_x04g_payload() {
+	[ "$want" = x04g ] || return 0
+	if tar $z -tf "$tar" 2>/dev/null | sed -e 's#^\./##' -e '/\/$/d' |
+		grep -E '^vendor(/|$)|^usr/lib/techo5/wifi/(bin|system)(/|$)' |
+		grep -vx 'usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so' >/dev/null; then
+		die "$tar carries unit-specific vendor or Wi-Fi payload; nothing installed"
+	fi
+	return 0
+}
+
+# X04G release images carry no vendor files. Keep the running slot's own WMT modules, firmware
+# and Android runtime when unpacking the other slot; the release's bring-up script and property
+# shim stay in the new rootfs. Refuse the install if that payload is not complete.
+preserve_x04g_payload() {
+	[ "$want" = x04g ] || return 0
+	src_slot=$(booted)
+	[ -n "$src_slot" ] || src_slot=$(active)
+	[ -n "$src_slot" ] || return 1
+	src=$STORE/slots/$src_slot
+	dst=$STORE/slots/$t
+	[ -d "$src" ] || return 1
+	vsrc=$src
+	[ -d "$vsrc/vendor" ] || vsrc=$STORE
+	[ -d "$vsrc/vendor" ] || return 1
+	for f in lib/modules/wmt_drv.ko lib/modules/wmt_chrdev_wifi.ko lib/modules/wlan_drv_gen2.ko lib/modules/bt_drv.ko firmware/WMT_SOC.cfg firmware/ROMv2_lm_patch_1_0_hdr.bin firmware/ROMv2_lm_patch_1_1_hdr.bin firmware/WIFI_RAM_CODE_8167; do
+		[ -s "$vsrc/vendor/$f" ] || return 1
+	done
+	mkdir -p "$dst/vendor" && cp -a "$vsrc/vendor/." "$dst/vendor/" || return 1
+	for f in wmt_loader wmt_launcher wlan_assistant; do
+		[ -s "$src/usr/lib/techo5/wifi/bin/$f" ] || return 1
+	done
+	mkdir -p "$dst/usr/lib/techo5/wifi/bin" &&
+		cp -a "$src/usr/lib/techo5/wifi/bin/." "$dst/usr/lib/techo5/wifi/bin/" || return 1
+	[ -s "$src/usr/lib/techo5/wifi/system/bin/linker" ] || return 1
+	mkdir -p "$dst/usr/lib/techo5/wifi/system/bin" &&
+		cp -a "$src/usr/lib/techo5/wifi/system/bin/linker" "$dst/usr/lib/techo5/wifi/system/bin/" || return 1
+	for f in libc.so libm.so libdl.so liblog.so libcutils.so libc++.so libbase.so libnl.so; do
+		[ -s "$src/usr/lib/techo5/wifi/system/lib/$f" ] || return 1
+	done
+	for f in "$src"/usr/lib/techo5/wifi/system/lib/*.so; do
+		[ -f "$f" ] || continue
+		[ "${f##*/}" = libtecho5-wmt-properties.so ] && continue
+		[ -s "$f" ] || return 1
+		mkdir -p "$dst/usr/lib/techo5/wifi/system/lib" &&
+			cp -a "$f" "$dst/usr/lib/techo5/wifi/system/lib/" || return 1
+	done
+}
+
 cmd_install() {
 	keep=
 	tar=
@@ -427,7 +478,14 @@ cmd_install() {
 			sed -n 's/^T5_BOARD=//p' | tail -1)
 		[ "$got" = "$want" ] ||
 			die "this store is for board $want and $tar is for ${got:-another board (it names none)}; nothing installed"
+		if [ "$want" = x04g ]; then
+			rootkey=$({ tar $z -xOf "$tar" ./etc/techo5/device.conf || tar $z -xOf "$tar" etc/techo5/device.conf; } 2>/dev/null |
+				sed -n 's/^T5_ROOTFS_KEY=//p' | tail -1)
+			[ "$rootkey" = arm-x04g ] ||
+				die "$tar is not an arm-x04g root (T5_ROOTFS_KEY=${rootkey:-none}); nothing installed"
+		fi
 	fi
+	reject_x04g_payload
 	writable
 	# With the boot layer, the slot is marked bad before its files change, so it is never booted half written.
 	bootctl_q mark-bad $t
@@ -444,6 +502,9 @@ cmd_install() {
 	# athena's /init pivots into the slot and puts the store at the slot's /store.
 	if [ -n "$want" ] && [ ! -d "$STORE/slots/$t/store" ]; then
 		rm -rf "$STORE/slots/$t"; done_writing; die "not a techo5 rootfs: store missing"
+	fi
+	if ! preserve_x04g_payload; then
+		rm -rf "$STORE/slots/$t"; done_writing; die "x04g payload could not be preserved; nothing installed"
 	fi
 	# Images carry no vendor tree: the slot gets the unit's own, so every boot image's rescue
 	# environment finds the drivers in the slot too. Not on a unit whose drivers stay on a vendor
@@ -592,18 +653,26 @@ cmd_mkstore() {
 #    for them (resize_inode), so the kernel never has to change the layout (to meta_bg): the store
 #    stays the kind of filesystem Amazon's kernel already mounts. A partition too big for that is
 #    refused.
-#  - only where the store is the root (STORE=/): under a running slot the root is a read-only
-#    bind of the slot, and the kernel would refuse the grow anyway.
+#  - only where the store is the root (STORE=/) or a mount of its own (STORE=/store on the x04g):
+#    under a running slot the root is a read-only bind of the slot, and the kernel would refuse the
+#    grow anyway.
 #  - no feature is added; the features are compared before and after and a change is reported.
 # What is not covered: a power cut in the middle of the grow, on a filesystem with no journal. It
 # takes a second or two; the way back is the installer, or e2fsck from TWRP.
+# own_mount <dir>: whether <dir> is the root of its filesystem, as the store is on the x04g (mounted at
+# /store), and not a bind of one slot's folder, which the kernel would refuse to grow through. The
+# root a slot boot runs from is such a bind, so STORE=/ passes only where the store is the root itself.
+own_mount() {
+	[ "$1" = / ] && return 0
+	awk -v d="$1" '$5 == d && $4 == "/" { found = 1 } END { exit !found }' /proc/self/mountinfo
+}
 fs_field() { printf '%s\n' "$1" | sed -n "s/^$2:[[:space:]]*//p" | head -1; }
 
 cmd_grow() {
 	dev=$1
 	[ -b "$dev" ] || die "$dev is not a block device"
 	[ -e "$STORE/.techo5-store" ] || die "$STORE is not a store"
-	[ "$STORE" = / ] || die "grow runs where the store is the root: athena's /init at every boot, or the rescue shell (STORE=/ slotctl grow $dev)"
+	own_mount "$STORE" || die "grow runs where the store is the root or a mount of its own: athena's /init at every boot, the x04g's boot.sh, or the rescue shell (STORE=/ slotctl grow $dev)"
 	sectors=$(cat "/sys/class/block/${dev##*/}/size" 2>/dev/null)
 	[ -n "$sectors" ] && [ "$sectors" -gt 0 ] || die "cannot read the size of $dev"
 	info=$(dumpe2fs -h "$dev" 2>/dev/null) || die "cannot read the superblock on $dev"

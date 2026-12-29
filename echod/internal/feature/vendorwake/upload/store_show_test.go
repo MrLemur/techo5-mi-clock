@@ -13,15 +13,14 @@ import (
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 )
 
-// On Shows and Spot, vendorwake.StoreDir matches layout.StateDir (/data/misc/techo5),
-// and store readiness requires the store directory's parent to exist as a real
-// directory rather than the Dot .techo5-store marker.
+// On Shows, Spot and the X04G, vendorwake.StoreDir matches layout.StateDir, and store readiness
+// requires the store directory's parent to exist as a real directory rather than the Dot .techo5-store marker.
 func TestOfferableAndRunNeedShowStoreParent(t *testing.T) {
 	if vendorwake.StoreDir != layout.StateDir {
 		t.Fatalf("vendorwake.StoreDir = %q, want layout.StateDir %q", vendorwake.StoreDir, layout.StateDir)
 	}
-	if vendorwake.StoreDir != "/data/misc/techo5" {
-		t.Fatalf("vendorwake.StoreDir = %q, want /data/misc/techo5", vendorwake.StoreDir)
+	if layout.StateDir != "/data/misc/techo5" && layout.StateDir != "/data/techo5-linux/state" {
+		t.Fatalf("layout.StateDir = %q, want a Show/Spot or X04G state directory", layout.StateDir)
 	}
 
 	dir := t.TempDir()

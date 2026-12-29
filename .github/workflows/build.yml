@@ -1,6 +1,6 @@
 name: Build release binaries
 
-# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie, echod-arm-laser, echod-arm64-brownie, echod-arm64-churro and echod-arm-spot, the TECHO5 Deck agent for Windows, macOS
+# Builds echod-arm, echod-arm-dot, echod-arm-donut, echod-arm-cannoli, echod-arm-brownie, echod-arm-laser, echod-arm64-brownie, echod-arm64-churro, echod-arm-spot and echod-arm-x04g, the TECHO5 Deck agent for Windows, macOS
 # and Linux, and the Echo Show 8 2nd gen's U-Boot (the boot layer, job uboot), on GitHub's runners from a tagged
 # commit, and attests that the published binaries were
 # built from that exact source — so anyone can verify a
@@ -103,6 +103,8 @@ jobs:
           # The panel is built on the Show's code, so a change on main that breaks it shows here, not
           # only when a panel tag is pushed.
           go test -tags panel ./...
+          go test -tags x04g ./...
+          GOOS=linux GOARCH=arm GOARM=7 go vet -tags x04g ./...
           # The deck agent's Windows and macOS code doesn't build here otherwise.
           GOOS=windows go vet ./cmd/techo5-deck
           GOOS=darwin go vet ./cmd/techo5-deck
@@ -112,7 +114,7 @@ jobs:
       - name: Installer rehearsals
         if: ${{ github.event_name == 'workflow_dispatch' }} # on a tag, as Test above
         working-directory: tools
-        run: python3 -m unittest test_install_show test_install_athena test_install_skylight test_install_thinksmart test_thinksmart_firmware test_lk2nd_ab
+        run: python3 -m unittest test_install_show test_install_athena test_install_skylight test_install_thinksmart test_thinksmart_firmware test_lk2nd_ab test_install_x04g
 
       - name: Build
         working-directory: echod
@@ -134,6 +136,7 @@ jobs:
           go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" "${small[@]}" -o ../bin/echod-arm-brownie ./cmd/echod
           go build -tags dot,cannoli,brownie,laser -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-laser ./cmd/echod
           go build -tags spot -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-spot ./cmd/echod
+          go build -tags x04g -trimpath -ldflags "$ldflags" -o ../bin/echod-arm-x04g ./cmd/echod
           # The Echo Dot 4th gen on TECHO5's own Linux 6.18, whose userspace is 64-bit.
           GOARCH=arm64 go build -tags dot,cannoli,brownie -trimpath -ldflags "$ldflags" -o ../bin/echod-arm64-brownie ./cmd/echod
           # The Echo Pop 1st gen (churro): the Dot 5th gen's build with its own board files, on the
@@ -157,7 +160,7 @@ jobs:
 
       - name: Checksums
         working-directory: bin
-        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-laser echod-arm64-brownie echod-arm64-churro echod-arm-spot techo5-deck-* > SHA256SUMS
+        run: sha256sum echod-arm echod-arm-dot echod-arm-donut echod-arm-cannoli echod-arm-brownie echod-arm-laser echod-arm64-brownie echod-arm64-churro echod-arm-spot echod-arm-x04g techo5-deck-* > SHA256SUMS
 
       # Cryptographically ties these files to this exact workflow run, source commit and tag (Sigstore,
       # keyless). Check by hand with:
@@ -175,6 +178,7 @@ jobs:
             bin/echod-arm64-brownie
             bin/echod-arm64-churro
             bin/echod-arm-spot
+            bin/echod-arm-x04g
             bin/techo5-deck-*
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -190,6 +194,7 @@ jobs:
             bin/echod-arm64-brownie
             bin/echod-arm64-churro
             bin/echod-arm-spot
+            bin/echod-arm-x04g
             bin/techo5-deck-*
             bin/SHA256SUMS
           if-no-files-found: error

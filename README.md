@@ -1,3 +1,6 @@
+> [!WARNING]
+> This fork's Xiaomi Mi Smart Clock port is experimental and has been tested on one device. It is only for the global X04G version (`mico_x04g`), not the Chinese LX04. Installing replaces Android and can leave the clock unusable. Testers should read the [Mi Smart Clock installation guide](docs/install-x04g.md) before starting.
+
 <p align="center">
   <img src="logo/TECHO5_logo.png" alt="TECHO5" width="220">
 </p>
@@ -119,6 +122,7 @@ Assistant. [Setting it up](docs/setup.md) covers all of it.
 | <img src="docs/images/badges/churro.png" alt="" width="36" align="absmiddle"> **Echo Pop, 1st gen** (2023, `churro`) | C2H4R9 | [install-churro.md](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md) | Working on a few units. One that Fire OS has updated needs an extra option, and some can't be installed yet ([check yours](https://github.com/HuskerMinion/techo5-dot/blob/main/docs/install-churro.md#which-units-can-be-installed)) |
 | **Lenovo ThinkSmart View**, no unlock | CD-18781Y | [install-thinksmart.md](docs/install-thinksmart.md) | Working on several units (ported by [@tfitts](https://github.com/tfitts)) |
 | **Lenovo Smart Clock, 1st gen** (`sparrow`) | CD-24501F | [install-sparrow.md](docs/install-sparrow.md) | Working on two units; the installer builds the image on your computer (ported by [@SwayneManor](https://github.com/SwayneManor)) |
+| **Xiaomi Mi Smart Clock** (`mico_x04g`) | X04G | [install-x04g.md](docs/install-x04g.md) | Working on one unit; no Bluetooth audio |
 | **Skylight Calendar 15**, no unlock | 150-CAL | [install-skylight.md](docs/install-skylight.md) | Working on one unit; screen and speaker, no microphone |
 | **Meta Portal**, no unlock | Portal (2nd gen) | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on one |
 | **Android tablets**, no unlock | Android 7.1 or later, ARM | [TECHO5 Panel](https://github.com/HuskerMinion/techo5-panel) | Tested on a Fire HD 8, a Galaxy Tab S6 Lite and a wall panel |

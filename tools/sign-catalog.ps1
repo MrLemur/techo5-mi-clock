@@ -54,6 +54,8 @@ param(
     [string]$SignKey = $env:TECHO5_SIGN_KEY,
     [string]$Go = 'go',
     [string]$Repo = 'HuskerMinion/techo5',
+    # The standing catalog release stays upstream, even for a fork firmware release.
+    [string]$CatalogRepo = 'HuskerMinion/techo5',
     # A release to attach the catalog to as well, as release.ps1 does with each one.
     [string]$Release = '',
     # The techo5-addons checkout, or its catalog.json. Empty is $env:TECHO5_ADDONS, then techo5-addons
@@ -115,6 +117,7 @@ function Publish-AddonCatalog {
         [Parameter(Mandatory)][string]$SignKey,
         [string]$Go = 'go',
         [string]$Repo = 'HuskerMinion/techo5',
+        [string]$CatalogRepo = 'HuskerMinion/techo5',
         # A release to attach the catalog to as well, as release.ps1 does with each one.
         [string]$Release = '',
         [string]$Catalog = '',
@@ -162,7 +165,7 @@ function Publish-AddonCatalog {
         # either file may change. The same serial with the same entries is only a fresh expiry, which
         # mkcatalog allows, so a release with no catalog change still moves the expiry on.
         $previous = @()
-        $assetsJson = & gh release view $AddonCatalogTag --repo $Repo --json assets 2>$null
+        $assetsJson = & gh release view $AddonCatalogTag --repo $CatalogRepo --json assets 2>$null
         $tagExists = ($LASTEXITCODE -eq 0)
         if ($tagExists) {
             $assets = @((($assetsJson -join "`n") | ConvertFrom-Json).assets | ForEach-Object { $_.name })
@@ -181,7 +184,7 @@ function Publish-AddonCatalog {
             }
             if ($hasV2) { $want += 'catalog-v2.json' }
             foreach ($name in $want) {
-                & gh release download $AddonCatalogTag --repo $Repo -p $name -D $published --clobber
+                & gh release download $AddonCatalogTag --repo $CatalogRepo -p $name -D $published --clobber
                 if ($LASTEXITCODE -ne 0 -or -not (Test-Path (Join-Path $published $name))) {
                     throw "the $AddonCatalogTag release is there but its $name could not be downloaded; not signing without checking against it"
                 }
@@ -209,14 +212,14 @@ function Publish-AddonCatalog {
             return
         }
         if (-not $tagExists) {
-            & gh release create $AddonCatalogTag --repo $Repo --title 'Add-on catalog' --latest=false `
+            & gh release create $AddonCatalogTag --repo $CatalogRepo --title 'Add-on catalog' --latest=false `
                 --notes "The signed add-on catalog devices read (from https://github.com/$AddonCatalogRepo). Not a firmware release." @files
             if ($LASTEXITCODE -ne 0) { throw 'making the addons release failed' }
         } else {
-            & gh release upload $AddonCatalogTag @files --repo $Repo --clobber
+            & gh release upload $AddonCatalogTag @files --repo $CatalogRepo --clobber
             if ($LASTEXITCODE -ne 0) { throw 'uploading the catalog to the addons release failed' }
         }
-        Write-Host "add-on catalog published: https://github.com/$Repo/releases/tag/$AddonCatalogTag"
+        Write-Host "add-on catalog published: https://github.com/$CatalogRepo/releases/tag/$AddonCatalogTag"
         if ($Release) {
             & gh release upload $Release @files --repo $Repo --clobber
             if ($LASTEXITCODE -ne 0) { throw "the add-on catalog was not attached to $Release" }
@@ -226,4 +229,4 @@ function Publish-AddonCatalog {
     }
 }
 
-Publish-AddonCatalog -SignKey $SignKey -Go $Go -Repo $Repo -Release $Release -Catalog $Catalog -FirstFormat2:$FirstFormat2 -DryRun:$WhatIfPreference
+Publish-AddonCatalog -SignKey $SignKey -Go $Go -Repo $Repo -CatalogRepo $CatalogRepo -Release $Release -Catalog $Catalog -FirstFormat2:$FirstFormat2 -DryRun:$WhatIfPreference

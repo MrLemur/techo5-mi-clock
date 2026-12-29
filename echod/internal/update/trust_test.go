@@ -110,9 +110,10 @@ func TestFetchSignedCatalogNeedsItsOwnSignatureAndTheClock(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	restoreKey, restoreClock := releaseKey, clockSet
-	t.Cleanup(func() { releaseKey, clockSet = restoreKey, restoreClock })
+	restoreKey, restoreCatalogKey, restoreClock := releaseKey, catalogKey, clockSet
+	t.Cleanup(func() { releaseKey, catalogKey, clockSet = restoreKey, restoreCatalogKey, restoreClock })
 	releaseKey = pub
+	catalogKey = pub
 	clockSet = func() bool { return true }
 
 	got, gotSig, err := FetchSignedCatalog(context.Background(), srv.URL+"/catalog.json", 1<<10)
@@ -151,14 +152,40 @@ func TestFetchSignedCatalogNeedsItsOwnSignatureAndTheClock(t *testing.T) {
 	}
 }
 
+func TestCatalogAndFirmwareKeysAreSeparate(t *testing.T) {
+	seed, pub := testKey(t)
+	catalogSeed, catalogPub := testKey(t)
+	restoreKey, restoreCatalog := releaseKey, catalogKey
+	t.Cleanup(func() { releaseKey, catalogKey = restoreKey, restoreCatalog })
+	releaseKey, catalogKey = pub, catalogPub
+
+	body := []byte(`{"serial":1}`)
+	manifestSig, _ := Sign(body, seed)
+	if err := verify(body, []byte(manifestSig), releaseKey); err != nil {
+		t.Errorf("firmware manifest did not verify with its key: %v", err)
+	}
+	catalogSig, _ := SignCatalog(body, catalogSeed)
+	if err := VerifyCatalog(body, []byte(catalogSig)); err != nil {
+		t.Errorf("catalog did not verify with its own key: %v", err)
+	}
+	firmwareCatalogSig, _ := SignCatalog(body, seed)
+	if err := VerifyCatalog(body, []byte(firmwareCatalogSig)); err == nil {
+		t.Error("the firmware key verified a catalog")
+	}
+	if err := verify(body, []byte(catalogSig), releaseKey); err == nil {
+		t.Error("the catalog key verified a firmware manifest")
+	}
+}
+
 // The two catalog formats are signed under domains of their own: a format 1 catalog's signature never
 // verifies as format 2's, nor the other way, and neither as a firmware manifest's. A device asking for
 // one file can then never be handed the other's bytes, signed as they are, as it.
 func TestTheCatalogFormatsAreSignedApart(t *testing.T) {
 	seed, pub := testKey(t)
-	restoreKey, restoreClock := releaseKey, clockSet
-	t.Cleanup(func() { releaseKey, clockSet = restoreKey, restoreClock })
+	restoreKey, restoreCatalogKey, restoreClock := releaseKey, catalogKey, clockSet
+	t.Cleanup(func() { releaseKey, catalogKey, clockSet = restoreKey, restoreCatalogKey, restoreClock })
 	releaseKey = pub
+	catalogKey = pub
 	clockSet = func() bool { return true }
 
 	body := []byte(`{"format":2,"serial":1}`)

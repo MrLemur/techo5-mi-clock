@@ -497,9 +497,9 @@ const rotateWorkers = 2
 func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, lo, hi, height int, fast, swap, whole bool) {
 	sr, sg, sb, sa := d.shift[0], d.shift[1], d.shift[2], d.shift[3]
 	rowBytes := d.panelW * 4
-	// A panel turned over (turnedOver) gets each row reversed into flip and written at the far end.
+	// A panel turned over (turnedOver or halfTurn) gets each row reversed into flip and written at the far end.
 	var flip []byte
-	if turnedOver {
+	if turnedOver || halfTurn {
 		flip = make([]byte, rowBytes)
 	}
 	for x0 := lo; x0 < hi; x0 += band {
@@ -554,11 +554,12 @@ func (d *Device) rotateRows(img *image.RGBA, dst, shadow []byte, rows [][]byte, 
 			}
 		}
 		for k := 0; k < n; k++ {
-			at := (x0 + k) * d.line
+			py := x0 + k
 			row := rows[k][:rowBytes]
-			if turnedOver {
+			at := py * d.line
+			if turnedOver || halfTurn {
 				reverseInto(flip, row)
-				row, at = flip, (d.panelH-1-x0-k)*d.line
+				row, at = flip, (d.panelH-1-py)*d.line
 			}
 			if !whole && bytes.Equal(row, shadow[at:at+rowBytes]) {
 				continue
@@ -581,6 +582,14 @@ func reverseInto(dst, src []byte) {
 	n := len(s)
 	for i, v := range s {
 		t[n-1-i] = v
+	}
+}
+
+// reversePixels reverses a row without changing the byte order within its pixels.
+func reversePixels(row []byte) {
+	pix := words(row)
+	for i, j := 0, len(pix)-1; i < j; i, j = i+1, j-1 {
+		pix[i], pix[j] = pix[j], pix[i]
 	}
 }
 

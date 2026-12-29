@@ -78,7 +78,7 @@ GOOS=linux GOARCH=arm GOARM=7 CGO_ENABLED=0 go build -o ../bin/echod-arm ./cmd/e
 cd ..
 ```
 
-(Run `go test` on Linux, or in WSL on Windows: the daemon is Linux-only, and a few hardware packages only build there. The Dots, the Spot and the TECHO5 Panel have their own builds, so also run it with `-tags dot`, `-tags dot,donut`, `-tags spot` and `-tags panel`, as CI does; the Dot 5th and 4th gen's tags are below.) To try a daemon on a Show
+(Run `go test` on Linux, or in WSL on Windows: the daemon is Linux-only, and a few hardware packages only build there. The Dots, the Spot and the TECHO5 Panel have their own builds, so also run it with `-tags dot`, `-tags dot,donut`, `-tags spot` and `-tags panel`, as CI does. The Mi Smart Clock has its own build with `-tags x04g`. The Dot 5th and 4th gen's tags are below.) To try a daemon on a Show
 already running TECHO5: turn on its SSH switch in Home Assistant with a key sent through the
 `ssh_keys` action, copy the binary over, and bind it in place until the next reboot. The devices
 have no SFTP server, which `scp` uses by default since OpenSSH 9, so `-O` asks for the old way:
@@ -468,7 +468,7 @@ publishing its own releases needs its own key, a daemon built with its public ke
 `TECHO5_SIGN_KEY` never leaves the maintainer's machine — it is not a GitHub Actions secret, and the
 build itself does not need to happen locally to keep that true. Pushing a release tag runs
 [.github/workflows/build.yml](../.github/workflows/build.yml), which tests every device's build and
-builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro` and `echod-arm-spot`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
+builds `echod-arm`, `echod-arm-dot`, `echod-arm-donut`, `echod-arm-cannoli`, `echod-arm-brownie`, `echod-arm-laser`, `echod-arm64-brownie`, `echod-arm64-churro`, `echod-arm-spot` and `echod-arm-x04g`, the TECHO5 Deck agents and, on a Show tag, the Show 8 2nd gen's U-Boot (the boot
 layer), on GitHub's own runners, attesting (via
 Sigstore, keyless) that they came from that exact commit and tag — so anyone, not just the maintainer,
 can check a release actually matches this repo's source instead of trusting that it does.
@@ -498,6 +498,8 @@ The Show release also carries the Show 8 2nd gen (athena) and Skylight files: `-
 `tools/linux/thinksmart/release-images.sh` prints with it). Once
 [techo5-lenovo](https://github.com/HuskerMinion/techo5-lenovo) has published the same version, `-Lenovo` names the
 files of that release instead. athena's U-Boot goes in from CI as `-AthenaUBoot` and `-AthenaUBootSource`. The param block in `tools/release.ps1` says what each one is.
+
+The Xiaomi Mi Smart Clock (X04G) uses the fork repository `MrLemur/techo5-mi-clock`: pass `-Repo MrLemur/techo5-mi-clock`, `-X04GRootfs` with a rootfs made by `tools/linux/x04g/build-rootfs.sh --release`, and optionally `-PrebuiltArmX04G` with the attested CI binary. The X04G daemon uses the fork's stable and dev manifests and the `arm-x04g` rootfs key; its automatic installation remains disabled pending hardware validation. The unit-specific vendor and Wi-Fi payload is never a release asset. A one-time X04G bootstrap can set `X04G_RELEASE_KEY` to the base64 raw 32-byte public key when building the rootfs; this stamps the firmware verifier without changing the upstream add-on catalog key. A prebuilt X04G daemon must carry the same public-key stamp.
 
 The Show 5 2nd gen on Linux 6.18 (cronos) goes in the same release as `-Cronos618Rootfs`, `-Cronos618Boot`,
 `-Cronos618Source` and `-Cronos618WifiSource` (build.sh's `mt76x8_wlan-cronos-source.tar.xz`, the Wi-Fi module's complete source,

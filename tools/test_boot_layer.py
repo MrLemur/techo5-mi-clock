@@ -924,6 +924,135 @@ class Slotctl(unittest.TestCase):
         self.slotctl('a', 'commit', env=env)
         self.assertEqual(get(self.d + '/store/slots/a/boot/boot.img')[64:576].rstrip(b'\0'), want)
 
+    def x04g_store(self):
+        put(self.d + '/store/.techo5-store', b'board=x04g\n')
+
+    def x04g_payload(self, missing=None, missing_vendor=False, slot='b'):
+        root = self.d + '/store/slots/' + slot
+        for name in ('wmt_drv.ko', 'wmt_chrdev_wifi.ko', 'wlan_drv_gen2.ko', 'bt_drv.ko'):
+            put(root + '/vendor/lib/modules/' + name, name.encode())
+        for name in ('WMT_SOC.cfg', 'ROMv2_lm_patch_1_0_hdr.bin', 'ROMv2_lm_patch_1_1_hdr.bin', 'WIFI_RAM_CODE_8167'):
+            if missing_vendor and name == 'WMT_SOC.cfg':
+                continue
+            put(root + '/vendor/firmware/' + name, name.encode())
+        for name in ('wmt_loader', 'wmt_launcher', 'wlan_assistant'):
+            if name != missing:
+                put(root + '/usr/lib/techo5/wifi/bin/' + name, name.encode())
+        put(root + '/usr/lib/techo5/wifi/system/bin/linker', b'linker')
+        for name in ('libc.so', 'libm.so', 'libdl.so', 'liblog.so', 'libcutils.so', 'libc++.so', 'libbase.so', 'libnl.so'):
+            put(root + '/usr/lib/techo5/wifi/system/lib/' + name, name.encode())
+        put(root + '/usr/lib/techo5/wifi/system/lib/libextra.so', b'extra runtime library')
+        put(root + '/usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so', b'old shim')
+
+    def x04g_release(self, key='arm-x04g', payload=False):
+        r = self.d + '/root-x04g'
+        sh('rm -rf %s; mkdir -p %s/sbin %s/usr/local/bin %s/etc/techo5 %s/store %s/usr/lib/techo5/wifi/system/lib' % (r, r, r, r, r, r))
+        put(r + '/sbin/init', b'')
+        put(r + '/usr/local/bin/techo5', b'')
+        put(r + '/etc/techo5/boot.sh', b'')
+        put(r + '/etc/inittab', b'')
+        put(r + '/etc/techo5/device.conf', ('T5_BOARD=x04g\nT5_ROOTFS_KEY=' + key + '\n').encode())
+        put(r + '/etc/techo5-release', b'techo5 rootfs v1.2.20 built 2026-12-13T09:12Z\n')
+        put(r + '/usr/lib/techo5/wifi/bringup.sh', b'new bring-up')
+        put(r + '/usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so', b'new shim')
+        if payload:
+            put(r + '/vendor/lib/modules/extra.ko', b'extra')
+        sh('cd %s && tar -czf %s/x04g.tar.gz .' % (r, self.d))
+        return self.d + '/x04g.tar.gz'
+
+    def test_x04g_install_preserves_the_unit_wifi_payload(self):
+        self.x04g_store()
+        self.x04g_payload()
+        tar = self.x04g_release()
+        self.slotctl('b', 'install ' + tar, bootctl=False)
+        root = self.d + '/store/slots/a'
+        self.assertEqual(get(root + '/vendor/lib/modules/wlan_drv_gen2.ko'), b'wlan_drv_gen2.ko')
+        self.assertEqual(get(root + '/vendor/firmware/WMT_SOC.cfg'), b'WMT_SOC.cfg')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/bin/wmt_loader'), b'wmt_loader')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/system/bin/linker'), b'linker')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/system/lib/libc.so'), b'libc.so')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/system/lib/libextra.so'), b'extra runtime library')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/bringup.sh'), b'new bring-up')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so'), b'new shim')
+        self.assertEqual((self.state('a'), self.state('b'), self.active()), ('trial 3', 'good', 'a'))
+
+    def test_x04g_install_refuses_an_incomplete_unit_payload(self):
+        self.x04g_store()
+        self.x04g_payload(missing='wmt_loader')
+        tar = self.x04g_release()
+        rc, out = self.slotctl('b', 'install ' + tar, bootctl=False, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('payload could not be preserved', out)
+        self.assertEqual((self.state('b'), self.active()), ('good', 'b'))
+        rc, _ = sh('test ! -e %s/store/slots/a' % self.d)
+        self.assertEqual(rc, 0)
+
+    def test_x04g_install_refuses_an_incomplete_vendor_payload(self):
+        self.x04g_store()
+        self.x04g_payload(missing_vendor=True)
+        tar = self.x04g_release()
+        rc, out = self.slotctl('b', 'install ' + tar, bootctl=False, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('payload could not be preserved', out)
+        self.assertEqual((self.state('b'), self.active()), ('good', 'b'))
+        rc, _ = sh('test ! -e %s/store/slots/a' % self.d)
+        self.assertEqual(rc, 0)
+
+    def test_x04g_install_refuses_an_empty_unit_payload(self):
+        self.x04g_store()
+        self.x04g_payload()
+        put(self.d + '/store/slots/b/usr/lib/techo5/wifi/bin/wmt_loader', b'')
+        tar = self.x04g_release()
+        rc, out = self.slotctl('b', 'install ' + tar, bootctl=False, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('payload could not be preserved', out)
+        self.assertEqual((self.state('b'), self.active()), ('good', 'b'))
+        rc, _ = sh('test ! -e %s/store/slots/a' % self.d)
+        self.assertEqual(rc, 0)
+
+    def test_x04g_install_replaces_an_empty_old_property_shim(self):
+        self.x04g_store()
+        self.x04g_payload()
+        put(self.d + '/store/slots/b/usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so', b'')
+        tar = self.x04g_release()
+        self.slotctl('b', 'install ' + tar, bootctl=False)
+        root = self.d + '/store/slots/a'
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so'), b'new shim')
+        self.assertEqual((self.state('a'), self.state('b'), self.active()), ('trial 3', 'good', 'a'))
+
+    def test_x04g_install_refuses_unit_specific_release_payload(self):
+        self.x04g_store()
+        self.x04g_payload()
+        tar = self.x04g_release(payload=True)
+        before = self.tree()
+        rc, out = self.slotctl('b', 'install ' + tar, bootctl=False, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('unit-specific vendor or Wi-Fi payload', out)
+        self.assertEqual((self.state('b'), self.active()), ('good', 'b'))
+        self.assertEqual(self.tree(), before)
+
+    def test_x04g_install_without_booted_slot_preserves_active_payload(self):
+        self.x04g_store()
+        self.x04g_payload(slot='a')
+        put(self.d + '/store/active', b'a\n')
+        tar = self.x04g_release()
+        self.slotctl('', 'install ' + tar, cmdline='ab.kernel=rescue', bootctl=False)
+        root = self.d + '/store/slots/b'
+        self.assertEqual(get(root + '/vendor/lib/modules/wlan_drv_gen2.ko'), b'wlan_drv_gen2.ko')
+        self.assertEqual(get(root + '/usr/lib/techo5/wifi/bin/wmt_loader'), b'wmt_loader')
+        self.assertEqual((self.state('a'), self.state('b'), self.active()), ('good', 'trial 3', 'b'))
+
+    def test_x04g_install_refuses_the_wrong_rootfs_key(self):
+        self.x04g_store()
+        self.x04g_payload()
+        put(self.d + '/store/slots/a/etc/techo5/device.conf', b'T5_BOARD=athena\n')
+        tar = self.x04g_release(key='arm')
+        rc, out = self.slotctl('b', 'install ' + tar, bootctl=False, ok=False)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('not an arm-x04g root', out)
+        self.assertEqual((self.state('b'), self.active()), ('good', 'b'))
+        self.assertEqual(get(self.d + '/store/slots/a/etc/techo5/device.conf'), b'T5_BOARD=athena\n')
+
 
 # ------------------------------------------------------------------------------------------ the RTC after NTP
 

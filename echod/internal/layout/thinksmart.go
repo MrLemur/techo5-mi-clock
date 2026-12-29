@@ -33,6 +33,8 @@ func defaultName(board string) string {
 		return "Smart Clock"
 	case boardAmber:
 		return "Smart Display"
+	case "x04g":
+		return "Mi Smart Clock"
 	}
 	return "Echo Show"
 }

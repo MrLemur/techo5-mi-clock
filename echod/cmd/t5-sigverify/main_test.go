@@ -118,7 +118,9 @@ func TestReleaseKeyIsTheUpdaters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(src), "\nvar releaseKey = \""+releaseKey+"\"\n") {
+	if !strings.Contains(string(src), "\n\treleaseKey = upstreamReleaseKey\n") ||
+		!strings.Contains(string(src), "const upstreamReleaseKey = \""+releaseKey+"\"\n") ||
+		!strings.Contains(string(src), "\n\tcatalogKey = upstreamReleaseKey\n") {
 		t.Fatal("releaseKey differs from internal/update's")
 	}
 	if floor != "" {

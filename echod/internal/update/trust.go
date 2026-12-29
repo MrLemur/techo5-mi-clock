@@ -24,7 +24,14 @@ import (
 // manifest.json into manifest.json.sig). An update installs as root, so a manifest is believed only
 // when this key signed it: HTTPS alone would let anything that can present a certificate the device
 // accepts, or a device told to skip certificate checks, hand it a root filesystem.
-var releaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+const upstreamReleaseKey = "KVUuQUbhyKwPBbIneqFEvXYSI+3Hkfu/heCTy5YNVMk="
+
+var (
+	releaseKey = upstreamReleaseKey
+	// catalogKey is separate from the firmware key: an X04G bootstrap can stamp a new releaseKey
+	// without making the upstream add-on catalog untrusted.
+	catalogKey = upstreamReleaseKey
+)
 
 // client is the updater's own HTTP client. Not wrapped with tlsskip: updates believe only the
 // release key, so the diagnostics switch that skips certificate checks never reaches here. Nor does a
@@ -213,10 +220,10 @@ func verifyBy(manifest, sig []byte, key, whose string) error {
 }
 
 // CatalogDomain is what the add-on catalog's signature is made over, ahead of the catalog's own bytes.
-// The catalog is signed with the same key as the firmware's manifests, and without it a catalog's
-// signature would be a good signature over those bytes for whatever reads them: a JSON file that parsed
-// as both could be passed off as one where the other was asked for. With it, a signature made for a
-// catalog never verifies a manifest, and a manifest's never verifies a catalog.
+// The catalog is signed with catalogKey, separately from the firmware's releaseKey, and without it a
+// catalog's signature would be a good signature over those bytes for whatever reads them: a JSON file
+// that parsed as both could be passed off as one where the other was asked for. With it, a signature
+// made for a catalog never verifies a manifest, and a manifest's never verifies a catalog.
 const CatalogDomain = "TECHO5 add-on catalog v1\n"
 
 // CatalogDomainV2 is CatalogDomain for the format 2 catalog (catalog-v2.json), published beside the
@@ -238,17 +245,17 @@ func SignCatalogV2(catalog []byte, seed string) (string, error) {
 // keeps the catalog it last fetched and checks it again when it reads it back, so a copy changed on the
 // device's storage is not believed either.
 func VerifyCatalog(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomain), body...), sig, releaseKey)
+	return verify(append([]byte(CatalogDomain), body...), sig, catalogKey)
 }
 
 // VerifyCatalogV2 is VerifyCatalog for the format 2 catalog.
 func VerifyCatalogV2(body, sig []byte) error {
-	return verify(append([]byte(CatalogDomainV2), body...), sig, releaseKey)
+	return verify(append([]byte(CatalogDomainV2), body...), sig, catalogKey)
 }
 
 // FetchSignedCatalog is Fetch for the add-on catalog (feature/addons). The file is fetched through the
 // updater's own client, its signature from beside it (url + ".sig"), and it is returned only once the
-// signature is the release key's over CatalogDomain and exactly the bytes served. Nothing is fetched
+// signature is the catalog key's over CatalogDomain and exactly the bytes served. Nothing is fetched
 // before the clock is set, for the reason Fetch gives. A catalog that is not there is ErrNotFound; one
 // whose signature is not there is not.
 func FetchSignedCatalog(ctx context.Context, url string, max int64) (body, sig []byte, err error) {

@@ -27,6 +27,8 @@ func TestIdmeFallbackOnMainlineCronos(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func(p string, a, c bool) { idmeBootArea, athenaMainline, cronosMainline = p, a, c }(idmeBootArea, athenaMainline, cronosMainline)
+	defer func(f func(string) (string, bool)) { boardIdme = f }(boardIdme)
+	boardIdme = nil
 	idmeBootArea = img
 	for _, tc := range []struct {
 		name         string

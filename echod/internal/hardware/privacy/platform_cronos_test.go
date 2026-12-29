@@ -47,6 +47,8 @@ func onBoard(t *testing.T, board string) {
 // saying the microphones are live.
 func TestSeedingDoesNothingOnABoardWhoseHardwareCuts(t *testing.T) {
 	defer func(cut bool) { softwareCut.Store(cut) }(softwareCut.Load())
+	defer func(m Mute) { boardMute = m }(boardMute)
+	boardMute = nil
 	for _, board := range []string{"checkers", "crown"} {
 		onBoard(t, board)
 		softwareCut.Store(false)

@@ -3,9 +3,9 @@
   Build a versioned daemon, write the update manifest, and publish a GitHub release.
 
 .DESCRIPTION
-  The daemon's built-in updater fetches
-  https://github.com/HuskerMinion/techo5/releases/latest/download/manifest.json (stable) and
-  installs the binary it names. This script produces both files and publishes them with gh.
+  The daemon's built-in updater fetches the stable manifest from its board's release channel and
+  installs what it names. Shows use HuskerMinion/techo5; the X04G uses MrLemur/techo5-mi-clock.
+  This script produces both files and publishes them with gh; -Repo selects the repository.
 
 .EXAMPLE
   .\tools\release.ps1 -Version v0.1.0 -Notes "First release: voice satellite on the Echo Show 5." -NoAgents
@@ -135,6 +135,14 @@ param(
     # names them at their addresses there, so a View that asks this repository keeps getting its updates and an
     # older checkout's install-thinksmart.py its images. Without either, ThinkSmart Views stay where they are.
     [switch]$Lenovo,
+    # The X04G rootfs tarball, built with tools/linux/x04g/build-rootfs.sh --release. It is keyed
+    # arm-x04g in the manifest and published as techo5-rootfs-x04g-<version>.tar.gz. The unit's own
+    # vendor and Wi-Fi payload stays on the clock and is preserved by slotctl; never pass the
+    # unit-specific image built by build-rootfs.sh without --release.
+    [string]$X04GRootfs = '',
+    # The GitHub repository that publishes the release. The default is upstream; use
+    # MrLemur/techo5-mi-clock for an X04G fork release.
+    [string]$Repo = 'HuskerMinion/techo5',
     # The release signing key (ed25519 seed, base64). Devices take a manifest only with its signature, so
     # a release cannot be published without it. Keep it off every repository and backed up: $env:TECHO5_SIGN_KEY.
     [string]$SignKey = $env:TECHO5_SIGN_KEY,
@@ -162,6 +170,9 @@ param(
     # update forever after it was installed.
     [string]$PrebuiltArm = '',
     [string]$PrebuiltArmDot = '',
+    # The X04G daemon from the same CI run, built with -tags x04g. It is verified against this
+    # repository's attestation for the release tag and signed into the manifest as an asset.
+    [string]$PrebuiltArmX04G = '',
     # The folder of TECHO5 Deck agent binaries from the same workflow run (techo5-deck-windows-amd64.exe
     # and the rest). Each is checked against CI's attestation for this tag, named in the signed
     # manifest, and published under its own name, so a link to the latest release's file never changes.
@@ -223,7 +234,7 @@ foreach ($b6 in $show618) {
 $show618 = @($show618 | Where-Object { $_.Rootfs })
 # A root filesystem must not carry LineageOS's vendor tree: it is Amazon's and the chip makers', not ours to
 # publish. Each unit mounts its own (tools/linux/rootfs/etc/techo5/boot.sh).
-foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) {
+foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $X04GRootfs, $Cronos618Rootfs, $Checkers618Rootfs, $Crown618Rootfs) | Where-Object { $_ }) {
     if (& tar -tzf $t | Where-Object { $_ -match '^(\./)?vendor/.' } | Select-Object -First 1) { throw "$t carries a vendor tree; build it without VENDOR_TGZ" }
     # Nor a development kernel's modules and firmware (mkrootfs.sh's inputs/kernel.tar.gz): a released
     # rootfs has no lib/modules, and lib/firmware holds only wireless-regdb's regulatory database, which
@@ -241,7 +252,7 @@ foreach ($t in @($Rootfs, $AthenaRootfs, $SkylightRootfs, $ThinkSmartRootfs, $Cr
 # kernel update (usr/share/techo5/kernel/), would be offered to all of them.
 if ($Rootfs) {
     $board = @(& tar -xzOf $Rootfs ./etc/techo5/device.conf 2>$null) -match '^T5_BOARD=' | Select-Object -Last 1
-    if ($board) { throw "$Rootfs is a board's own rootfs (device.conf: '$board'), not the Shows': pass it as -AthenaRootfs, -SkylightRootfs, -ThinkSmartRootfs, -Cronos618Rootfs, -Checkers618Rootfs or -Crown618Rootfs" }
+    if ($board) { throw "$Rootfs is a board's own rootfs (device.conf: '$board'), not the Shows': pass it as -AthenaRootfs, -SkylightRootfs, -ThinkSmartRootfs, -X04GRootfs, -Cronos618Rootfs, -Checkers618Rootfs or -Crown618Rootfs" }
     if (& tar -tzf $Rootfs | Where-Object { $_ -match '^(\./)?usr/share/techo5/kernel/.' } | Select-Object -First 1) {
         throw "$Rootfs carries a kernel (usr/share/techo5/kernel/), which the Shows' rootfs never does: build it without KERNEL_IMAGE"
     }
@@ -700,8 +711,30 @@ if ($ThinkSmartLk2nd) {
     $thinkSmartLk2ndSourceName = "lk2nd-$lk2ndTag-techo5-thinksmart-$Version-source.tar.gz"
 }
 if ($ThinkSmartLk2ndSource -and -not $ThinkSmartLk2nd) { throw "-ThinkSmartLk2ndSource goes with -ThinkSmartLk2nd" }
+# CI binaries and pinned assets belong to upstream, except an X04G daemon built on the fork.
+$ciRepo = 'HuskerMinion/techo5'
+$x04gCiRepo = $ciRepo
+if ($X04GRootfs -and $repo -eq 'MrLemur/techo5-mi-clock') { $x04gCiRepo = $repo }
+if ($X04GRootfs -and $repo -ne 'MrLemur/techo5-mi-clock') { throw "-X04GRootfs requires -Repo MrLemur/techo5-mi-clock" }
+if ($PrebuiltArmX04G -and -not $X04GRootfs) { throw "-PrebuiltArmX04G goes with -X04GRootfs" }
+if ($X04GRootfs) {
+    $board = (& tar -xzOf $X04GRootfs ./etc/techo5/device.conf) -match '^T5_BOARD=' | Select-Object -Last 1
+    if ($board -ne 'T5_BOARD=x04g') { throw "$X04GRootfs is not an x04g rootfs (device.conf: '$board'); build it with tools/linux/x04g/build-rootfs.sh --release" }
+    $key = (& tar -xzOf $X04GRootfs ./etc/techo5/device.conf) -match '^T5_ROOTFS_KEY=' | Select-Object -Last 1
+    if ($key -ne 'T5_ROOTFS_KEY=arm-x04g') { throw "$X04GRootfs asks for update key '$key', not arm-x04g" }
+    $release = @(& tar -xzOf $X04GRootfs ./etc/techo5-release 2>$null) -match '^techo5 rootfs ' | Select-Object -Last 1
+    if (-not $release -or $release -notlike "techo5 rootfs $Version built * daemon $Version (*") {
+        throw "$X04GRootfs does not carry release $Version in etc/techo5-release; rebuild it with -V $Version"
+    }
+    $names = @(& tar -tzf $X04GRootfs) -replace '^\./', ''
+    $payload = @($names | Where-Object {
+        $_ -notmatch '/$' -and $_ -ne 'usr/lib/techo5/wifi/system/lib/libtecho5-wmt-properties.so' -and
+        ($_ -match '^vendor(/|$)' -or $_ -match '^usr/lib/techo5/wifi/(bin|system)(/|$)')
+    })
+    if ($payload) { throw "$X04GRootfs carries unit-specific Wi-Fi or vendor payload: build it with --release" }
+    Test-Image $X04GRootfs -EmptyKeys
+}
 if (-not $SignKey -or -not (Test-Path $SignKey)) { throw "no release signing key: set TECHO5_SIGN_KEY or pass -SignKey" }
-$repo = 'HuskerMinion/techo5'
 # What techo5-lenovo's release publishes, taken from the release itself: it has to be out, not a draft, and hold
 # every file its manifest names at the size named, or Views would be offered an update they cannot fetch.
 # mkmanifest checks its signature and version (-include).
@@ -731,19 +764,28 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 # The add-on catalog is signed and published at the end, once the release is up (below). Its checks run
 # here first as a dry run, so a techo5-addons checkout that is missing or not at its origin/main, or a
 # catalog mkcatalog refuses, stops the release before anything is published rather than after.
-& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog -WhatIf
+& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog -WhatIf
 $bin = Join-Path $root 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
+$prebuiltArmX04G = $PrebuiltArmX04G
+if ($prebuiltArmX04G) { $prebuiltArmX04G = (Resolve-Path $prebuiltArmX04G).Path }
 
 Push-Location (Join-Path $root 'echod')
 try {
     $commit = (git rev-parse --short HEAD).Trim()
 
+    if ($prebuiltArmX04G) {
+        if (-not (Test-Path -LiteralPath $prebuiltArmX04G -PathType Leaf)) { throw "prebuilt X04G binary not found: $prebuiltArmX04G" }
+        & gh attestation verify $prebuiltArmX04G --repo $x04gCiRepo --source-ref "refs/tags/$Version" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "$prebuiltArmX04G is not attested as built by CI from tag $Version" }
+        Copy-Item $prebuiltArmX04G (Join-Path $bin 'echod-arm-x04g') -Force
+    }
+
     if ($PrebuiltArm) {
         Write-Host "== using prebuilt binaries (CI, tag $Version)"
         foreach ($f in @($PrebuiltArm, $PrebuiltArmDot)) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "prebuilt binary not found: $f" }
-            & gh attestation verify $f --repo $repo --source-ref "refs/tags/$Version" | Out-Null
+            & gh attestation verify $f --repo $ciRepo --source-ref "refs/tags/$Version" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "$f is not attested as built by CI from tag $Version" }
         }
         Copy-Item $PrebuiltArm (Join-Path $bin 'echod-arm') -Force
@@ -768,7 +810,7 @@ try {
         foreach ($n in @('techo5-deck-windows-amd64.exe', 'techo5-deck-windows-arm64.exe', 'techo5-deck-macos-amd64', 'techo5-deck-macos-arm64', 'techo5-deck-linux-amd64', 'techo5-deck-linux-arm64')) {
             $f = Join-Path $Agents $n
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "deck agent not found: $f" }
-            & gh attestation verify $f --repo $repo --source-ref "refs/tags/$Version" | Out-Null
+            & gh attestation verify $f --repo $ciRepo --source-ref "refs/tags/$Version" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "$f is not attested as built by CI from tag $Version" }
             $named = Join-Path $bin $n
             Copy-Item $f $named -Force
@@ -783,6 +825,7 @@ try {
     $noKey = "import gzip,lzma,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs=struct.unpack('<3I',b[8:20]); ps=struct.unpack('<I',b[36:40])[0]; r0=ps+((ks+ps-1)//ps)*ps; r=b[r0:r0+rs]; d=gzip.decompress(r) if r[:2]==b'\x1f\x8b' else lzma.decompress(r); sys.exit(1 if b'root/.ssh/authorized_keys'+bytes(1) in d else 0)"
     $pinned49 = "import hashlib,re,struct,sys; b=open(sys.argv[1],'rb').read(); ks,_,rs,_,ss=struct.unpack('<5I',b[8:28]); ps=struct.unpack('<I',b[36:40])[0]; r=lambda n:(n+ps-1)//ps*ps; h=hashlib.sha256(b[:ps+r(ks)+r(rs)+r(ss)]).hexdigest(); g=open(sys.argv[2]).read(); m=g[g.index('var pinnedCronos49'):]; m=m[:m.index('}')]; q=chr(34); t=[l.split()[0] for l in open(sys.argv[3]) if l.strip() and not l.startswith('#')]; sys.exit(0 if q+h+q in m and h in t else 1)"
     $bootAssets = @()
+    if ($prebuiltArmX04G) { $bootAssets += (Join-Path $bin 'echod-arm-x04g') }
     foreach ($img in @(@{ Path = $Boot; Name = "techo5-boot-$Version.img" },
                        @{ Path = $CheckersBoot; Name = "techo5-boot-checkers-$Version.img" },
                        @{ Path = $CrownBoot; Name = "techo5-boot-crown-$Version.img" })) {
@@ -805,6 +848,8 @@ try {
     # page at a time), so every release carries the Show boot images itself: one this release does not
     # build is copied forward from the newest earlier release whose signed manifest names it, after its
     # SHA-256 is checked against that manifest.
+    # A fork release carries only its own X04G assets; upstream Show images are not required here.
+    if (-not $X04GRootfs) {
     $carried = @($bootAssets | ForEach-Object { Split-Path -Leaf $_ })
     $earlier = $null
     foreach ($n in @("techo5-boot-$Version.img", "techo5-boot-checkers-$Version.img", "techo5-boot-crown-$Version.img")) {
@@ -835,6 +880,7 @@ try {
             break
         }
         if (-not $found) { throw "no earlier release names $generic in its signed manifest, and this release builds none: give it with -Boot, -CheckersBoot or -CrownBoot" }
+    }
     }
     # athena's store image: what install-athena.py writes to a new unit's system partition. The rescue
     # environment on it takes SSH keys from the image (root/.ssh/authorized_keys), so a published one
@@ -874,7 +920,7 @@ try {
     if ($AthenaUBoot) {
         foreach ($f in @($AthenaUBoot, $AthenaUBootSource)) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "not found: $f" }
-            & gh attestation verify $f --repo $repo --source-ref "refs/tags/$Version" | Out-Null
+            & gh attestation verify $f --repo $ciRepo --source-ref "refs/tags/$Version" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "$f is not attested as built by CI from tag $Version" }
         }
         $isUBoot = "import sys; b=open(sys.argv[1],'rb').read(); sys.exit(0 if b[56:60]==b'ARM\x64' and b'techo5-athena-uboot-image' in b else 1)"
@@ -923,6 +969,11 @@ try {
             Write-Warning "no -ThinkSmartSystem: install-thinksmart.py has nothing to install from this release"
         }
     }
+    $x04gRootfsNamed = $null
+    if ($X04GRootfs) {
+        $x04gRootfsNamed = Join-Path $bin "techo5-rootfs-x04g-$Version.tar.gz"
+        Copy-Item $X04GRootfs $x04gRootfsNamed -Force
+    }
     $athenaRootfsNamed = $null
     if ($AthenaRootfs) {
         $athenaRootfsNamed = Join-Path $bin "techo5-rootfs-athena-$Version.tar.gz"
@@ -958,7 +1009,7 @@ try {
             $bootAssets += $file
         } else {
             # By the checksum GitHub keeps for the file, so a replaced upload is caught as well as a missing one.
-            $there = @(& gh release view $pinTag --repo $repo --json assets -q (".assets[] | select(.name==`"" + $p.Asset + "`") | .digest + `" `" + (.size|tostring)"))
+            $there = @(& gh release view $pinTag --repo $ciRepo --json assets -q (".assets[] | select(.name==`"" + $p.Asset + "`") | .digest + `" `" + (.size|tostring)"))
             if ($there.Count -eq 0) { throw "$($p.Pin)'s $($p.Asset) is not in release $pinTag" }
             if ($there[0] -ne "sha256:$pinSha $pinSize") {
                 throw "$($p.Pin)'s $($p.Asset) in release $pinTag is not the file it pins ($($there[0]), want sha256:$pinSha $pinSize)"
@@ -968,12 +1019,14 @@ try {
 
     # Every Show must have a boot image named in this manifest, or install-show.py (or the athena and
     # Skylight installers) fails for it on a release that was published without one.
+    if (-not $X04GRootfs) {
     $have = @($bootAssets | ForEach-Object { Split-Path -Leaf $_ })
     foreach ($n in @("techo5-boot-$Version.img", "techo5-boot-checkers-$Version.img", "techo5-boot-crown-$Version.img",
                      "techo5-boot-athena-$Version.img", "techo5-boot-skylight-$Version.img")) {
         if ($have -notcontains $n) { throw "this release would be published without $n in its signed manifest: -AthenaBoot and -SkylightBoot are needed on every release" }
     }
 
+    }
     Write-Host "== manifest"
     $from = "https://github.com/$repo/releases/download/$Version"
     $mk = @('run', './cmd/mkmanifest', '-version', $Version, '-title', "TECHO5 $Version", '-notes', $Notes,
@@ -986,6 +1039,7 @@ try {
     foreach ($b6 in $show618) { $mk += @('-rootfs', "arm-$($b6.Dev)618=$($b6.RootfsNamed)") }
     if ($skylightRootfsNamed) { $mk += @('-rootfs-arm-skylight', $skylightRootfsNamed) }
     if ($thinkSmartRootfsNamed) { $mk += @('-rootfs', "arm-thinksmart=$thinkSmartRootfsNamed") }
+    if ($x04gRootfsNamed) { $mk += @('-rootfs', "arm-x04g=$x04gRootfsNamed") }
     # Under the signature, not just in SHA256SUMS: install-show.py writes a boot image to a unit, and
     # nothing signs SHA256SUMS, so whatever could serve a substituted list could serve the image too.
     foreach ($a in $bootAssets + $agentAssets) { $mk += @('-asset', $a) }
@@ -1004,6 +1058,7 @@ if ($athenaRootfsNamed) { $args += $athenaRootfsNamed }
 foreach ($b6 in $show618) { $args += $b6.RootfsNamed }
 if ($skylightRootfsNamed) { $args += $skylightRootfsNamed }
 if ($thinkSmartRootfsNamed) { $args += $thinkSmartRootfsNamed }
+if ($x04gRootfsNamed) { $args += $x04gRootfsNamed }
 $args += $bootAssets
 $args += $agentAssets
 $named = Join-Path $bin "techo5-third-party-sources-$Version.tar.gz"
@@ -1069,6 +1124,12 @@ function Test-VersionNewer([string]$a, [string]$b) {
     if (-not $y.Pre) { return $false }
     return [string]::CompareOrdinal($x.Pre, $y.Pre) -gt 0
 }
+# A first fork release has no dev release yet; create it with this manifest before uploading.
+$devRelease = & gh release view dev --repo $repo --json name 2>$null
+if ($LASTEXITCODE -ne 0) {
+    & gh release create dev (Join-Path $bin 'manifest.json') (Join-Path $bin 'manifest.json.sig') --repo $repo --title 'TECHO5 dev' --notes 'Rolling development manifest' --latest=false
+    if ($LASTEXITCODE -ne 0) { throw 'could not create the dev release' }
+}
 $devVersion = $null
 try { $devVersion = ((& gh release download dev --repo $repo -p manifest.json -O - 2>$null) -join "`n" | ConvertFrom-Json).version } catch { }
 if (-not $devVersion -or (Test-VersionNewer $Version $devVersion)) {
@@ -1102,5 +1163,5 @@ if ($missing) {
 # changed, and attached here as well, all four files (catalog-v2.json, catalog.json and their .sig
 # files: format 2, and format 1 for devices that read only that). After the checks above, which are
 # about the firmware's own files: the catalog carries its own signatures and is not in SHA256SUMS.
-& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -Release $Version -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog
+& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Release $Version -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog
 Write-Host "published: https://github.com/$repo/releases/tag/$Version"

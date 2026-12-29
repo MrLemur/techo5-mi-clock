@@ -28,14 +28,17 @@ const (
 
 func (u *Firmware) buildAuto() {
 	u.auto = &esphome.Switch{
-		Base: esphome.Base{
-			ObjectID: "update_automatically",
-			Name:     "Install updates automatically",
-			Icon:     "mdi:update",
-			Category: esphome.CategoryConfig,
-		},
+		ObjectID: "update_automatically",
+		Name:     "Install updates automatically",
+		Icon:     "mdi:update",
+		Category: esphome.CategoryConfig,
 	}
 	u.auto.OnCommand = func(on bool) {
+		if !update.AutomaticInstallAllowed() {
+			u.auto.Set(false)
+			slog.Info("automatic updates are disabled on this board; use a manual update check")
+			return
+		}
 		u.auto.Set(on)
 		if err := config.Set().Update().AutoInstall(on); err != nil {
 			slog.Error("saving automatic updates failed", "err", err)
@@ -45,13 +48,17 @@ func (u *Firmware) buildAuto() {
 }
 
 // Restore shows the saved setting.
-func (u *Firmware) Restore(c config.Config) { u.auto.Set(c.Update.AutoInstall) }
+func (u *Firmware) Restore(c config.Config) {
+	u.auto.Set(c.Update.AutoInstall && update.AutomaticInstallAllowed())
+}
 
 // SetAutoInstall is the setting, from the screen or the setup page.
 func (u *Firmware) SetAutoInstall(on bool) { u.auto.OnCommand(on) }
 
 // AutoInstall is whether updates install by themselves.
-func (u *Firmware) AutoInstall() bool { return config.Get().Update.AutoInstall }
+func (u *Firmware) AutoInstall() bool {
+	return config.Get().Update.AutoInstall && update.AutomaticInstallAllowed()
+}
 
 // autoLoop installs overnight. One try a night: a download that fails is tried again the next.
 func (u *Firmware) autoLoop(ctx context.Context) {
@@ -63,6 +70,9 @@ func (u *Firmware) autoLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		}
+		if !update.AutomaticInstallAllowed() {
+			continue
 		}
 		now := time.Now()
 		playing, _ := media.Get().Playing()

@@ -44,7 +44,7 @@ const (
 // athena on TECHO5's mainline kernels has no such fault, and its pcmC0D1c is the microphones' capture
 // (an older tools/linux/athena kernel) or the echo reference (DL1_AWB_Record), so nothing is held
 // there. Nor on the Skylight, which has no MediaTek AFE.
-var DRAMHold = onSparrow("", onThinkSmart("", onSkylight("", onMainline("", cronosDRAMHold(layout.ShowMainline())))))
+var DRAMHold = onMiClock("", onSparrow("", onThinkSmart("", onSkylight("", onMainline("", cronosDRAMHold(layout.ShowMainline()))))))
 
 // startFull starts the stream only once the whole ring is written, at open and after every underrun.
 //
@@ -110,6 +110,9 @@ const startFull = true
 var initSequence = boardInit()
 
 func boardInit() []kctl {
+	if layout.Board == "x04g" {
+		return miClockRoutes
+	}
 	if layout.Sparrow() {
 		return sparrowOpen
 	}
@@ -204,15 +207,32 @@ var athenaMainlineRoutes = []kctl{
 	{name: "I2S1_CH2 DL1_CH2", level: 1},
 }
 
+// The X04G routes MultiMedia1 into the internal codec's voice line-out,
+// then enables the line-out amplifier, leaving the gain at its stock setting.
+var miClockRoutes = []kctl{
+	{name: "O03 I05 Switch", level: 1},
+	{name: "O04 I06 Switch", level: 1},
+	{name: "INT ADDA O03_O04 Switch", level: 1},
+	{name: "LINEOUT Mux", value: "VOICE_AMP"},
+	{name: "LINEOUT Ext Amp Switch", level: 1},
+}
+
 // openSequence is written before the playback device is opened: athena's mainline routes, and nothing
 // on any other Show.
-var openSequence = onSparrow(sparrowOpen, onThinkSmart(thinkSmartRoutes, onMainline(athenaMainlineRoutes, nil)))
+var openSequence = onMiClock(miClockRoutes, onSparrow(sparrowOpen, onThinkSmart(thinkSmartRoutes, onMainline(athenaMainlineRoutes, nil))))
 
 // PlaybackDevice is the playback PCM: the AFE's DL1 into the codec on the Show 5s and crown, and on
 // athena "I2S0DL1_PLayback", the AFE's DL1 into the TAS5805M (hw:0,7). On athena's mainline kernel
 // DL1 is the card's first front end, Playback_1 (hw:0,0). The Skylight's simple-audio-card has one
 // playback device, hw:0,0.
-var PlaybackDevice = onSparrow(4, onThinkSmart(0, onSkylight(0, onMainline(0, cronosPlaybackDevice(layout.ShowMainline())))))
+var PlaybackDevice = onMiClock(0, onSparrow(4, onThinkSmart(0, onSkylight(0, onMainline(0, cronosPlaybackDevice(layout.ShowMainline()))))))
+
+func onMiClock[T any](clock, other T) T {
+	if layout.Board == "x04g" {
+		return clock
+	}
+	return other
+}
 
 // hwRate is the rate the card runs at. Everything up to the card works at Rate; athena's amplifier
 // runs at 96 kHz, as Fire OS runs it (AFE.cfg: "Speakers SamplingRate" 48000, "SpeakerHw
@@ -251,7 +271,7 @@ var softRef = softRefHere()
 
 func softRefHere() bool {
 	return layout.AthenaMainline() || layout.Show5() || layout.Crown() || layout.ThinkSmart() || layout.Sparrow() ||
-		layout.Ivy() || layout.Amber()
+		layout.Ivy() || layout.Amber() || layout.Board == "x04g"
 }
 
 // onMainline picks the value for athena on TECHO5's mainline kernel over any other.
