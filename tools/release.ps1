@@ -545,7 +545,7 @@ function Test-Image([string]$Path, [string[]]$NoFile = @(), [switch]$EmptyKeys) 
     foreach ($d in $scanDeny) { $a += @('--deny', $d) }
     foreach ($n in $NoFile) { $a += @('--no-file', $n) }
     if ($EmptyKeys) { $a += '--empty-keys' }
-    python -I @a $Path | ForEach-Object { Write-Host $_ }
+    python3 -I @a $Path | ForEach-Object { Write-Host $_ }
     if ($LASTEXITCODE -ne 0) { throw "$Path carries what no published image may (check-image.py)" }
 }
 if ($AthenaImage) { Test-Image $AthenaImage }
@@ -714,6 +714,8 @@ if ($ThinkSmartLk2ndSource -and -not $ThinkSmartLk2nd) { throw "-ThinkSmartLk2nd
 # CI binaries and pinned assets belong to upstream, except an X04G daemon built on the fork.
 $ciRepo = 'HuskerMinion/techo5'
 $x04gCiRepo = $ciRepo
+# Fork X04G releases do not sign or publish the upstream add-on catalogue.
+$skipCatalog = [bool]($X04GRootfs -and $repo -eq 'MrLemur/techo5-mi-clock')
 if ($X04GRootfs -and $repo -eq 'MrLemur/techo5-mi-clock') { $x04gCiRepo = $repo }
 if ($X04GRootfs -and $repo -ne 'MrLemur/techo5-mi-clock') { throw "-X04GRootfs requires -Repo MrLemur/techo5-mi-clock" }
 if ($PrebuiltArmX04G -and -not $X04GRootfs) { throw "-PrebuiltArmX04G goes with -X04GRootfs" }
@@ -764,7 +766,9 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '..')
 # The add-on catalog is signed and published at the end, once the release is up (below). Its checks run
 # here first as a dry run, so a techo5-addons checkout that is missing or not at its origin/main, or a
 # catalog mkcatalog refuses, stops the release before anything is published rather than after.
-& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog -WhatIf
+if (-not $skipCatalog) {
+    & (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog -WhatIf
+}
 $bin = Join-Path $root 'bin'
 New-Item -ItemType Directory -Force $bin | Out-Null
 $prebuiltArmX04G = $PrebuiltArmX04G
@@ -1163,5 +1167,7 @@ if ($missing) {
 # changed, and attached here as well, all four files (catalog-v2.json, catalog.json and their .sig
 # files: format 2, and format 1 for devices that read only that). After the checks above, which are
 # about the firmware's own files: the catalog carries its own signatures and is not in SHA256SUMS.
-& (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Release $Version -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog
+if (-not $skipCatalog) {
+    & (Join-Path $PSScriptRoot 'sign-catalog.ps1') -SignKey $SignKey -Go $Go -Repo $repo -CatalogRepo $ciRepo -Release $Version -Catalog $AddonCatalog -FirstFormat2:$FirstFormat2Catalog
+}
 Write-Host "published: https://github.com/$repo/releases/tag/$Version"
