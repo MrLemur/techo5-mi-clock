@@ -75,6 +75,10 @@ The unit's vendor tree is Xiaomi's and MediaTek's. It never goes in the reposito
 installer takes it from the unit's own backup and builds an image for that unit only. The stock kernel's
 `firmware_class.path` is `/vendor/firmware`, which the image provides.
 
+## Stuck touch
+
+The `tlsc6x` controller can stick reporting a finger that is not there, and then sees no real one. The daemon watches its interrupt count, and after a minute of more than 50 a second it unbinds and binds the driver, at most once every 10 minutes. It logs `the controller is stuck` when it does.
+
 ## Update releases
 
 The X04G daemon uses `https://github.com/MrLemur/techo5-mi-clock/releases` for its stable and dev manifests; other boards keep the upstream channel. The publishable root filesystem is built with `tools/linux/x04g/build-rootfs.sh --release`. It contains no unit `vendor/` tree and no unit WMT daemons or Wi-Fi runtime. `slotctl` preserves the running slot's complete payload in the inactive slot and refuses the install if any required file is missing. The default unit-specific image remains local and must not be uploaded.

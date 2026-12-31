@@ -9,6 +9,7 @@ import (
 
 	"github.com/HuskerMinion/techo5/echod/internal/layout"
 	"github.com/HuskerMinion/techo5/echod/internal/lib/input"
+	"github.com/HuskerMinion/techo5/echod/internal/lib/safe"
 )
 
 // Start opens the controller's node and reads its coordinate ranges.
@@ -66,6 +67,11 @@ func (s *Screen) Run(ctx context.Context) error {
 	dev := s.dev
 	stop := context.AfterFunc(ctx, func() { _ = dev.Close() })
 	defer stop()
+	if layout.Board == "x04g" {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		safe.Go("touch stuck watch", func() { watchStuck(ctx) })
+	}
 	return s.track(ctx, dev.Path, dev.Read)
 }
 
