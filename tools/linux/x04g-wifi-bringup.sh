@@ -79,22 +79,25 @@ x04g_launcher_open() {
     return 1
 }
 
-# The X04G factory address lives at these offsets in nvram and nvdata. Check
-# both copies before replacing the address the Android-less driver generated.
+# The X04G factory address lives at one of these pairs of offsets in nvram and nvdata
+# (echod/internal/layout/x04g.go has the same list). Check both copies before replacing the
+# address the Android-less driver generated.
 x04g_read_factory_mac() {
     dd if="$1" bs=1 skip="$2" count=6 2>/dev/null | od -An -tx1 | tr -d ' \n'
 }
 
 x04g_set_factory_mac() {
-    local mac mirror address
-    mac=$(x04g_read_factory_mac /dev/mmcblk0p2 131206)
-    mirror=$(x04g_read_factory_mac /dev/mmcblk0p20 208900)
-    case "$mac" in
-        000000000000|?[13579bdf]*|*[!0-9a-f]*)
-            log "invalid factory Wi-Fi address"; return 1 ;;
-    esac
-    if [ "${#mac}" -ne 12 ] || [ "$mac" != "$mirror" ]; then
-        log "factory Wi-Fi address records do not agree"
+    local pair mac mirror found= address
+    for pair in 131206:208900 131246:200708; do
+        mac=$(x04g_read_factory_mac /dev/mmcblk0p2 "${pair%:*}")
+        mirror=$(x04g_read_factory_mac /dev/mmcblk0p20 "${pair#*:}")
+        case "$mac" in
+            000000000000|?[13579bdf]*|*[!0-9a-f]*) continue ;;
+        esac
+        [ "${#mac}" -eq 12 ] && [ "$mac" = "$mirror" ] && { found=1; break; }
+    done
+    if [ -z "$found" ]; then
+        log "no factory Wi-Fi address whose records agree"
         return 1
     fi
     address=$(printf '%s' "$mac" | sed 's/../&:/g; s/:$//')
